@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.io.ByteArrayInputStream
 import kotlinx.coroutines.delay
 
 // ============================================================
@@ -236,7 +237,7 @@ fun BrowserScreen(onExit: () -> Unit) {
                             val url = request?.url?.toString() ?: return null
                             if (adBlocker.isAd(url)) {
                                 return WebResourceResponse(
-                                    "text/plain", "utf-8", emptyMap(), null
+                                    "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
                                 )
                             }
                             videoSniffer.check(url)

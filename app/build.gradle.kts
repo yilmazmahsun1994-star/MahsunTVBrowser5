@@ -8,7 +8,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "mahsuntv05"
+        applicationId = "com.mahsuntv05.browser"
         minSdk = 28
         targetSdk = 34
         versionCode = 1
