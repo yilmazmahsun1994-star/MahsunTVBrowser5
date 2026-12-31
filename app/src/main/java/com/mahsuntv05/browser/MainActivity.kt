@@ -45,11 +45,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -69,8 +73,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,8 +102,8 @@ class AdBlocker {
     )
 
     fun isAd(url: String): Boolean {
-        val host = url.substringAfter("://").substringBefore("/")
-        return adDomains.any { host.contains(it) }
+        val host = Uri.parse(url).host?.lowercase() ?: return false
+        return adDomains.any { host == it || host.endsWith(".$it") }
     }
 }
 
@@ -124,19 +130,40 @@ class VideoSniffer {
 // ============================================================
 // GEÇMİŞ VE SON KULLANILANLAR YÖNETİCİSİ
 // ============================================================
-class HistoryManager {
-    private val history = mutableStateListOf<String>()
+class HistoryManager(context: Context) {
+    private val preferences = context.getSharedPreferences("browser_data", Context.MODE_PRIVATE)
+    private val history = mutableStateListOf<String>().apply {
+        addAll(preferences.getString("history", "").orEmpty().lines().filter(String::isNotBlank))
+    }
 
     fun add(url: String) {
         if (url.isNotBlank()) {
             history.remove(url)
             history.add(0, url)
             if (history.size > 50) history.removeAt(history.lastIndex)
+            preferences.edit().putString("history", history.joinToString("\n")).apply()
         }
     }
 
     fun getHistory(): List<String> = history.toList()
     fun getRecent(): List<String> = history.take(5)
+}
+
+class BookmarkManager(context: Context) {
+    private val preferences = context.getSharedPreferences("browser_data", Context.MODE_PRIVATE)
+    private val bookmarks = mutableStateListOf<String>().apply {
+        addAll(preferences.getString("bookmarks", "").orEmpty().lines().filter(String::isNotBlank))
+    }
+
+    fun getBookmarks(): List<String> = bookmarks.toList()
+
+    fun contains(url: String): Boolean = url in bookmarks
+
+    fun toggle(url: String) {
+        if (url.isBlank()) return
+        if (!bookmarks.remove(url)) bookmarks.add(0, url)
+        preferences.edit().putString("bookmarks", bookmarks.joinToString("\n")).apply()
+    }
 }
 
 // ============================================================
@@ -256,7 +283,7 @@ fun ExitSplash(onFinished: () -> Unit) {
 // TARAYICI EKRANI
 // ============================================================
 private enum class PanelList(val title: String) {
-    RECENT("Son"), HISTORY("Geçmiş"), VIDEOS("Video")
+    RECENT("Son"), HISTORY("Geçmiş"), BOOKMARKS("Yer İmleri"), VIDEOS("Video")
 }
 
 private val PanelWidth = 120.dp
@@ -274,7 +301,26 @@ fun BrowserScreen(cursor: CursorController, onExit: () -> Unit) {
     val listState = rememberLazyListState()
     val adBlocker = remember { AdBlocker() }
     val videoSniffer = remember { VideoSniffer() }
-    val historyManager = remember { HistoryManager() }
+    val historyManager = remember(context) { HistoryManager(context) }
+    val bookmarkManager = remember(context) { BookmarkManager(context) }
+    var address by remember { mutableStateOf("") }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun navigate() {
+        val input = address.trim()
+        if (input.isBlank()) return
+        val parsed = Uri.parse(input)
+        val url = when {
+            parsed.scheme in listOf("http", "https") && !parsed.host.isNullOrBlank() -> input
+            !input.contains(' ') && (input.contains('.') || input.startsWith("localhost")) ->
+                "https://$input"
+            else -> "https://www.google.com/search?q=${Uri.encode(input)}"
+        }
+        address = url
+        webView?.loadUrl(url)
+        keyboardController?.hide()
+        closePanel()
+    }
 
     fun closePanel() {
         showLeftPanel = false
@@ -354,7 +400,10 @@ fun BrowserScreen(cursor: CursorController, onExit: () -> Unit) {
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
-                            url?.let { historyManager.add(it) }
+                            url?.let {
+                                address = it
+                                historyManager.add(it)
+                            }
                             view?.evaluateJavascript(
                                 "(function(){window.open=function(){return null;};window.alert=function(){};})();",
                                 null
@@ -373,12 +422,51 @@ fun BrowserScreen(cursor: CursorController, onExit: () -> Unit) {
             modifier = Modifier.fillMaxSize()
         )
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.88f))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = { webView?.takeIf { it.canGoBack() }?.goBack() }) {
+                Text("←", color = Color.White, fontSize = 20.sp)
+            }
+            TextButton(onClick = { webView?.takeIf { it.canGoForward() }?.goForward() }) {
+                Text("→", color = Color.White, fontSize = 20.sp)
+            }
+            TextButton(onClick = { webView?.reload() }) {
+                Text("↻", color = Color.White, fontSize = 20.sp)
+            }
+            TextField(
+                value = address,
+                onValueChange = { address = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text("Adres veya ara") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { navigate() })
+            )
+            TextButton(onClick = { navigate() }) {
+                Text("Git", color = Color(0xFFFFD700))
+            }
+            TextButton(onClick = {
+                webView?.url?.let(bookmarkManager::toggle)
+            }) {
+                Text(
+                    if (bookmarkManager.contains(webView?.url.orEmpty())) "★" else "☆",
+                    color = Color(0xFFFFD700),
+                    fontSize = 20.sp
+                )
+            }
+        }
+
         AnimatedVisibility(
             visible = showLeftPanel,
             enter = slideInHorizontally(initialOffsetX = { -it }),
             exit = slideOutHorizontally(targetOffsetX = { -it })
         ) {
-            Row(modifier = Modifier.fillMaxHeight()) {
+            Row(modifier = Modifier.fillMaxHeight().padding(top = 64.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
@@ -407,6 +495,7 @@ fun BrowserScreen(cursor: CursorController, onExit: () -> Unit) {
                         urls = when (list) {
                             PanelList.RECENT -> historyManager.getRecent()
                             PanelList.HISTORY -> historyManager.getHistory()
+                            PanelList.BOOKMARKS -> bookmarkManager.getBookmarks()
                             PanelList.VIDEOS -> videoSniffer.getVideos()
                         },
                         state = listState,
