@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -306,6 +305,16 @@ fun BrowserScreen(cursor: CursorController, onExit: () -> Unit) {
     var address by remember { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    fun closePanel() {
+        showLeftPanel = false
+        openList = null
+    }
+
+    fun openPanel() {
+        showLeftPanel = true
+        cursor.moveTo(with(density) { (PanelWidth / 2).toPx() }, cursor.position.y)
+    }
+
     fun navigate() {
         val input = address.trim()
         if (input.isBlank()) return
@@ -320,16 +329,6 @@ fun BrowserScreen(cursor: CursorController, onExit: () -> Unit) {
         webView?.loadUrl(url)
         keyboardController?.hide()
         closePanel()
-    }
-
-    fun closePanel() {
-        showLeftPanel = false
-        openList = null
-    }
-
-    fun openPanel() {
-        showLeftPanel = true
-        cursor.moveTo(with(density) { (PanelWidth / 2).toPx() }, cursor.position.y)
     }
 
     // Geri: önce liste, sonra panel, sonra önceki sayfa; geçmiş yoksa paneli aç.
